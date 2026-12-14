@@ -1,8 +1,9 @@
 # scan-splitter
 
 Splits scanner sheets into one image per document (invoice, receipt, ticket) and
-names each file `<type> - <name>.jpg`, for example `parking - q-park.jpg` or
-`verzekering - dvv.jpg`. Types: parking, factuur, verzekering, belasting, vervoer, overig.
+names each file `<YYYYMMDD> - <type> - <name>.jpg`, for example
+`20261014 - verzekering - dvv.jpg`. The date is the one printed on the document
+(`00000000` if none is readable). Use `--no-date` to leave it out. Types: parking, factuur, verzekering, belasting, vervoer, overig.
 
 A vision model finds a bounding box per document. A sheet with one document is
 copied as is. A sheet with several is cropped.
@@ -23,3 +24,6 @@ Backends: an OpenAI compatible gateway, the Anthropic API, or the logged in
 Crops go to `~/Downloads/oboekhouding_output/split/` (change with `--out`).
 Overlays with the detected boxes go to `debug/` next to it, to check the result by eye.
 Use `--dry-run` to only write the overlays.
+
+Existing files are never overwritten: a name clash gets `_1`, `_2`, ... before the
+extension, for example `20261014 - verzekering - dvv_1.jpg`.

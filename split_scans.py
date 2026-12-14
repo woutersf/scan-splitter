@@ -3,8 +3,9 @@
 
 Each scan is sent to Claude, which returns a bounding box per separate document.
 A sheet with one document is copied as is. A sheet with several is cropped.
-Files are named '<type> - <name>.jpg' (parking, factuur, verzekering, belasting,
-vervoer, else overig). Name clashes get ' 2', ' 3', ...
+Files are named '<YYYYMMDD> - <type> - <name>.jpg' (date printed on the document, 00000000 if
+unreadable; --no-date drops it) (parking, factuur, verzekering, belasting,
+vervoer, else overig). Name clashes get _1, _2, ... before the extension (never overwrites)
 
 Usage:
     .venv/bin/python split_scans.py INPUT_DIR [--out DIR] [--limit N] [--dry-run]
@@ -57,6 +58,10 @@ TOOL = {
                             "enum": TYPES + [FALLBACK_TYPE],
                             "description": "parking: parking ticket or receipt. factuur: regular invoice or shop/restaurant receipt. verzekering: insurance document. belasting: tax document. vervoer: transport ticket or receipt (train, bus, taxi, plane, fuel). overig: none of these.",
                         },
+                        "date": {
+                            "type": "string",
+                            "description": "Date printed on the document itself (issue, invoice, purchase or ticket date), as YYYY-MM-DD. Day first formats like 14.10.2026 are 14 October 2026. Empty string if no date is readable.",
+                        },
                         "name": {
                             "type": "string",
                             "description": "For parking, factuur, verzekering, vervoer: the vendor or company name as printed (short, e.g. 'DVV', 'Q-Park', 'NMBS'). For belasting: the kind of tax (e.g. 'btw', 'personenbelasting', 'vennootschapsbelasting'). For overig: a short description.",
@@ -69,7 +74,7 @@ TOOL = {
                             "description": "[left, top, right, bottom] on a 0 to 1000 scale relative to the image width and height. Must enclose the whole document including all of its text, with a tight margin.",
                         },
                     },
-                    "required": ["type", "name", "box"],
+                    "required": ["type", "name", "date", "box"],
                 },
             }
         },
@@ -80,7 +85,7 @@ TOOL = {
 PROMPT = """This is a scan of a flatbed scanner bed. It holds one or more separate paper documents \
 (invoices, till receipts, tickets, letters). Find every physically separate document and give its bounding box.
 
-For each document also give its type and a name (vendor, or tax kind for belasting).
+For each document also give its type, its date and a name (vendor, or tax kind for belasting).
 
 Rules:
 - A multi page sheet or a single invoice is ONE document. Return its box (the full paper area).
@@ -190,19 +195,34 @@ def ask_claude(client, img: Image.Image) -> list:
     return []
 
 
+USE_DATE = True
+NO_DATE = "00000000"
+
+
+def doc_date(doc: dict) -> str:
+    m = re.match(r"\s*(\d{4})-(\d{1,2})-(\d{1,2})", str(doc.get("date") or ""))
+    if m:
+        y, mo, d = (int(g) for g in m.groups())
+        if 1990 <= y <= 2100 and 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}{mo:02d}{d:02d}"
+    return NO_DATE
+
+
 def make_name(doc: dict) -> str:
-    """'<type> - <name>' in the style of: parking - q-park, factuur - acme."""
+    """'<YYYYMMDD> - <type> - <name>', e.g. 20261014 - verzekering - dvv."""
     kind = doc.get("type") if doc.get("type") in TYPES else FALLBACK_TYPE
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", str(doc.get("name") or "onbekend"))
     name = re.sub(r"\s+", " ", name).strip(" .") or "onbekend"
-    return f"{kind} - {name.lower()}"
+    base = f"{kind} - {name.lower()}"
+    return f"{doc_date(doc)} - {base}" if USE_DATE else base
 
 
 def unique(out: Path, base: str, taken: set) -> str:
-    n, cand = 1, base
+    """Never overwrite: a clash gets _1, _2, ... before the extension."""
+    n, cand = 0, base
     while cand.lower() in taken or (out / f"{cand}.jpg").exists():
         n += 1
-        cand = f"{base} {n}"
+        cand = f"{base}_{n}"
     taken.add(cand.lower())
     return cand
 
@@ -275,8 +295,11 @@ def main():
                          "api: ANTHROPIC_API_KEY. cli: logged in `claude` command. "
                          "auto: first one configured, in that order")
     ap.add_argument("--model", help="model name for the openai backend (or OPENAI_MODEL)")
+    ap.add_argument("--no-date", action="store_true", help="do not prefix file names with the document date (YYYYMMDD)")
     ap.add_argument("--dry-run", action="store_true", help="only write debug overlays, no crops")
     args = ap.parse_args()
+    global USE_DATE
+    USE_DATE = not args.no_date
 
     files = sorted(
         (p for p in args.input_dir.glob(args.glob) if p.suffix.lower() in EXTS),
