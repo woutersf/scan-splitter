@@ -31,3 +31,13 @@ extension, for example `20261014 - verzekering - dvv_1.jpg`.
 ---
 
 By [Frederik Wouters](https://frederikwouters.be).
+
+## Mail to the bookkeeper
+
+    .venv/bin/python send_documents.py            # dry run, lists what would be sent
+    .venv/bin/python send_documents.py --send     # really send
+
+`factuur`, `parking` and `vervoer` go to `MAIL_AANKOPEN`, `belasting` and `verzekering`
+to `MAIL_DIVERS`, `overig` is never sent. One mail per file. Sent files are remembered in
+`.sent.json` in the split folder, so nothing is mailed twice. Test with
+`--to you@example.com` first (those mails are not recorded as sent).
