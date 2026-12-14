@@ -27,3 +27,7 @@ Use `--dry-run` to only write the overlays.
 
 Existing files are never overwritten: a name clash gets `_1`, `_2`, ... before the
 extension, for example `20261014 - verzekering - dvv_1.jpg`.
+
+---
+
+By [Frederik Wouters](https://frederikwouters.be).
