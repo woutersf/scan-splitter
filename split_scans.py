@@ -238,20 +238,57 @@ def clean_box(box, w, h):
     return px
 
 
-def process(client, path: Path, out: Path, dry: bool, debug: Path, taken: set):
-    img = load_image(path)
+def detect(client, img: Image.Image):
+    """Ask the model for the documents on a sheet.
+
+    Returns (boxes, whole_sheet): boxes is a list of (doc dict, (l, t, r, b) in pixels);
+    whole_sheet is True when the sheet holds one document that fills the page.
+    """
     w, h = img.size
-    docs = ask_claude(client, img)
     boxes = []
-    for d in docs:
+    for d in ask_claude(client, img):
         px = clean_box(d["box"], w, h)
         if px:
             boxes.append((d, px))
-
     whole_sheet = not boxes or (
         len(boxes) == 1
         and (boxes[0][1][2] - boxes[0][1][0]) * (boxes[0][1][3] - boxes[0][1][1]) > FULL_PAGE * w * h
     )
+    return boxes, whole_sheet
+
+
+def make_client(backend: str = "auto", model=None, env=None):
+    """Build the model client. Returns (client, label); client None means the claude CLI."""
+    env = os.environ if env is None else env
+    if backend == "auto":
+        if env.get("OPENAI_API_KEY") and env.get("OPENAI_BASE_URL"):
+            backend = "openai"
+        elif env.get("ANTHROPIC_API_KEY"):
+            backend = "api"
+        else:
+            backend = "cli"
+    client = None
+    if backend == "api":
+        from anthropic import Anthropic
+        client = Anthropic()
+        label = "Anthropic API"
+    elif backend == "openai":
+        from openai import OpenAI
+        base = env["OPENAI_BASE_URL"].rstrip("/")
+        if not base.endswith("/v1"):
+            base += "/v1"
+        model = model or env.get("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
+        client = (OpenAI(base_url=base, api_key=env["OPENAI_API_KEY"]), model)
+        label = f"OpenAI compatible gateway {base} ({model})"
+    else:
+        label = "claude CLI (your Claude account)"
+    return client, label
+
+
+def process(client, path: Path, out: Path, dry: bool, debug: Path, taken: set):
+    img = load_image(path)
+    w, h = img.size
+    boxes, whole_sheet = detect(client, img)
 
     # debug overlay so boxes can be checked by eye
     overlay = img.copy()
@@ -310,30 +347,7 @@ def main():
     if not files:
         sys.exit("no images found")
 
-    env = os.environ
-    backend = args.backend
-    if backend == "auto":
-        if env.get("OPENAI_API_KEY") and env.get("OPENAI_BASE_URL"):
-            backend = "openai"
-        elif env.get("ANTHROPIC_API_KEY"):
-            backend = "api"
-        else:
-            backend = "cli"
-    client = None
-    if backend == "api":
-        from anthropic import Anthropic
-        client = Anthropic()
-        label = "Anthropic API"
-    elif backend == "openai":
-        from openai import OpenAI
-        base = env["OPENAI_BASE_URL"].rstrip("/")
-        if not base.endswith("/v1"):
-            base += "/v1"
-        model = args.model or env.get("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
-        client = (OpenAI(base_url=base, api_key=env["OPENAI_API_KEY"]), model)
-        label = f"OpenAI compatible gateway {base} ({model})"
-    else:
-        label = "claude CLI (your Claude account)"
+    client, label = make_client(args.backend, args.model)
     print(f"backend: {label}")
     debug = args.out.parent / "debug"
     total = 0

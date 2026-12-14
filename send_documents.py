@@ -45,6 +45,58 @@ def route(path: Path):
     return ROUTES.get(m.group("type")) if m else None
 
 
+def recipient(path: Path, env=None):
+    """Mail address for a file, from its '<type> - <name>' file name, or None (not mailed)."""
+    key = route(path)
+    return (os.environ if env is None else env).get(key) if key else None
+
+
+def send_files(items, ledger_path=None, env=None) -> int:
+    """Mail [(path, to), ...] over SMTP, one mail per file. Returns the number sent.
+
+    Sent files are recorded in ledger_path (a .sent.json) when given. Failures are
+    printed and skipped. Raises RuntimeError when the SMTP settings are incomplete.
+    """
+    env = os.environ if env is None else env
+    missing = [k for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM") if not env.get(k)]
+    if missing:
+        raise RuntimeError(f"missing in .env: {', '.join(missing)}")
+    ledger = {}
+    if ledger_path:
+        ledger_path = Path(ledger_path)
+        ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {}
+    smtp = smtplib.SMTP(env["SMTP_HOST"], int(env.get("SMTP_PORT", 587)), timeout=30)
+    smtp.starttls(context=ssl.create_default_context())
+    smtp.login(env["SMTP_USER"], env["SMTP_PASSWORD"])
+    sent = 0
+    try:
+        for p, to in items:
+            p = Path(p)
+            if not to:
+                print(f"FAIL {p.name}: no recipient")
+                continue
+            msg = EmailMessage()
+            msg["From"] = env["SMTP_FROM"]
+            msg["To"] = to
+            msg["Subject"] = p.stem
+            msg.set_content(f"{p.stem}\n\nAutomatisch verstuurd.")
+            msg.add_attachment(p.read_bytes(), maintype="image", subtype="jpeg", filename=p.name)
+            try:
+                smtp.send_message(msg)
+            except Exception as e:
+                print(f"FAIL {p.name}: {e}")
+                continue
+            sent += 1
+            if ledger_path:
+                ledger[p.name] = {"to": to, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+                ledger_path.write_text(json.dumps(ledger, indent=1))
+            print(f"sent {p.name} -> {to}")
+            time.sleep(1)
+    finally:
+        smtp.quit()
+    return sent
+
+
 def main():
     load_dotenv(Path(__file__).parent / ".env")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -75,40 +127,7 @@ def main():
         print(f"{len(todo)} to mail, {len(skipped)} skipped, {len(ledger)} already sent. Use --send to mail.")
         return
 
-    need = ["SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM"]
-    missing = [k for k in need if not env.get(k)]
-    if missing:
-        sys.exit(f"missing in .env: {', '.join(missing)}")
-
-    smtp = smtplib.SMTP(env["SMTP_HOST"], int(env.get("SMTP_PORT", 587)), timeout=30)
-    smtp.starttls(context=ssl.create_default_context())
-    smtp.login(env["SMTP_USER"], env["SMTP_PASSWORD"])
-    sent = 0
-    try:
-        for p, key in todo:
-            to = args.to or env.get(key)
-            if not to:
-                print(f"FAIL {p.name}: {key} not set")
-                continue
-            msg = EmailMessage()
-            msg["From"] = env["SMTP_FROM"]
-            msg["To"] = to
-            msg["Subject"] = p.stem
-            msg.set_content(f"{p.stem}\n\nAutomatisch verstuurd.")
-            msg.add_attachment(p.read_bytes(), maintype="image", subtype="jpeg", filename=p.name)
-            try:
-                smtp.send_message(msg)
-            except Exception as e:
-                print(f"FAIL {p.name}: {e}")
-                continue
-            sent += 1
-            if not args.to:  # test mails to yourself do not count as sent
-                ledger[p.name] = {"to": to, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
-                ledger_path.write_text(json.dumps(ledger, indent=1))
-            print(f"sent {p.name} -> {to}")
-            time.sleep(1)
-    finally:
-        smtp.quit()
+    sent = send_files([(p, args.to or env.get(key)) for p, key in todo], ledger_path if not args.to else None)
     print(f"done: {sent} mailed")
 
 

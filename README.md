@@ -28,6 +28,10 @@ Use `--dry-run` to only write the overlays.
 Existing files are never overwritten: a name clash gets `_1`, `_2`, ... before the
 extension, for example `20261014 - verzekering - dvv_1.jpg`.
 
+## Use as a library
+
+`pip install git+https://github.com/woutersf/scan-splitter.git` gives you `split_scans` (`make_client`, `detect`, `make_name`, `unique`) and `send_documents` (`recipient`, `send_files`). The scan loop in boekhouding-automatisatie uses them.
+
 ---
 
 By [Frederik Wouters](https://frederikwouters.be).

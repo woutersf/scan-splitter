@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scan-splitter"
+version = "0.2.0"
+description = "Split scanner sheets into one named image per document and mail them to the bookkeeper"
+requires-python = ">=3.9"
+dependencies = ["anthropic", "pillow", "python-dotenv", "openai"]
+
+[tool.setuptools]
+py-modules = ["split_scans", "send_documents"]
